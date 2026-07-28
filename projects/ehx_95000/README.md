@@ -20,11 +20,15 @@ The Valeton VLP-200 only supports **MIDI clock sync** on its TRS jacks (other co
 
 ## Wiring
 
+Bidirectional MIDI is required for the GUI to follow the unit:
+
 1. Electra Mini **TRS MIDI OUT** → 95000 **MIDI IN** (use the Mini’s TRS→DIN adapter if needed).
-2. Mini device routing: **Port 1 / channel 1** (Mini’s only physical MIDI IO).
-3. On the 95000: **PAGE → MIDI CH/SYNC**, set channel to **01** (or **OM** omni).
-4. After load, status bar should show `95000 P1 ch1 MIDI_IO`.
-5. Activity: Mini **MIDI IO** LED should flash when you turn a fader or hit a pad.
+2. 95000 **MIDI OUT** → Electra Mini **TRS MIDI IN** (second TRS→DIN cable / merge as needed).
+3. Mini device routing: **Port 1 / channel 1** (Mini’s only physical MIDI IO).
+4. On the 95000: **PAGE → MIDI CH/SYNC**, set channel to **01** (or **OM** omni).
+5. Prefer **EXT IN** (internal clock) when you want the unit to report Start/Stop/Clock back to Electra.
+6. After load, status bar should show `95000 P1 ch1 MIDI_IO`.
+7. Activity: Mini **MIDI IO** LED should flash on fader/pad sends **and** on Start/Stop/Clock from the unit.
 
 ## Pages
 
@@ -152,6 +156,33 @@ Discrete workflows:
 - **LOOP DN / LOOP UP** = PC 104 / 105 (step).
 - **LOOP list** = PC 0–99 + CC115 (direct load). Status bar shows `Loop NN` when it fires.
 
+### Bidirectional GUI sync
+
+The script listens for **all valid MIDI the 95000 can emit or relay** and updates the Mini GUI to match.
+
+| Source | Messages | GUI effect |
+|--------|----------|------------|
+| 95000 **MIDI OUT** (EXT **IN** / internal master) | **Start** | Play / Record / Armed (see below) |
+| | **Stop** | Transport → idle (**Play** / amber **Record**) |
+| | **Continue** | Transport → playing |
+| | **Clock** (24 PPQN) | Estimates BPM → TEMPO pad / status `IN NNN` |
+| | **SPP** | Status `SPP N` (quantize slave-reset) |
+| Any path (THRU / merge / controller) | **PC 0–99** / **CC115** | Loop list + idle transport |
+| | **PC 104/105** / **CC113/114** | Loop step + idle transport |
+| | **PC 102/103/106** | Transport state machine |
+| | **PC 110–115** | Track pad highlight |
+| | **PC 107/108/116–118/127** or **CC3** | Advance matching toggle |
+| | Bound continuous **CC** (vols, pans…) | Faders via Electra message matching |
+
+**Start** is ambiguous on the wire (play, record, or NEW LOOP arm all emit Start — manual p.32). Electra resolves it as:
+
+1. Recent local **NEW LOOP** → Armed  
+2. Recent local **Record** → Recording  
+3. Already Armed → Recording (external Start kicks rec)  
+4. Else → Playing  
+
+While Electra is **MIDI clock master** (`Start MIDI Clock`), remote Start/Stop/Clock are ignored so our own realtime is not mirrored back.
+
 ### Toggle state tracking
 
 Pads that act as toggles on the 95000 keep **local latch state** on the Mini (label + color):
@@ -165,15 +196,15 @@ Pads that act as toggles on the 95000 keep **local latch state** on the Mini (la
 | **MIXDOWN** | MIXDOWN → MIX NORM → MIX CT | off / solid / blink |
 | **EXT CLOCK** | **EXT IN** → **EXT XT** → **EXT BX** | off / solid green / rapid blink |
 
-Each Electra press sends the matching PC and advances the UI optimistically.
+Each Electra press sends the matching PC and advances the UI optimistically. Incoming PC/CC3 for the same functions also advances (THRU / external).
 
-**Important (manual p.35):** the 95000 **only receives** CC/PC — it does **not** transmit button state. So:
+**Important (manual p.35):** the 95000 **does not transmit PC/CC** button state — only realtime Start/Stop/Clock (in **IN** mode). So:
 
-- Presses on the **Electra** update Electra’s pad state.
-- Presses on the **95000 hardware** do **not** send MIDI back, so Electra cannot follow them.
-- If something *does* send PC 107/108/116–118/127 (or CC3 with the same data) into the Mini, Electra will advance the matching toggle (and will ignore its own thru-echoes when EXT modes enable MIDI THRU).
+- **Transport** and **loop list** can follow the unit (Start/Stop + any PC/CC loop select on the bus).
+- **OCT / PUNCH / QUANTIZE / REVERSE / MIXDOWN / EXT** cannot be read back from the hardware LEDs. If you press those on the 95000 panel, Electra will not see them unless some other device injects the matching PC/CC3.
+- Own thru-echoes (when EXT modes enable MIDI THRU) are suppressed.
 
-On load, toggles assume power-up defaults (all off / **EXT IN**). If the hardware was left mid-cycle, press the pad until Electra and the 95000 LEDs match.
+On load, latched toggles assume power-up defaults (all off / **EXT IN** / loop 00 / track 1 / stopped). If a latched mode was left mid-cycle on the hardware, press the pad until Electra and the 95000 LEDs match.
 
 ### EXT. CLOCK modes (not USB vs DIN)
 
